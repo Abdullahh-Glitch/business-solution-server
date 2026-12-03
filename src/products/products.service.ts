@@ -124,7 +124,7 @@ export class ProductsService {
         ISNULL(p.MinStock, 0) AS minStock,
         ISNULL(p.CurrentStock, 0) AS currentStock,
         ISNULL(p.SalesPrice, 0) AS salesPrice,
-        ISNULL(p.AvgPurchasePrice, 0) AS avgPurchasePrice,
+        ISNULL(p.lastPurchasePrice, 0) AS lastPurchasePrice,
         p.AddedAt AS addedAt,
         p.UpdatedAt AS updatedAt
       FROM dbo.Products p
