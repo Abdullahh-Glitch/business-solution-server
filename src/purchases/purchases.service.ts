@@ -96,6 +96,8 @@ export class PurchasesService {
             IsReturn,
             IsOrder,
             IsDraft,
+            EmployeeId,
+            AddedAt,
             AddedBy,
             Deleted
           )
@@ -114,7 +116,9 @@ export class PurchasesService {
             @remarks,
             0,
             0,
+            @loginId,
             1,
+            GETDATE(),
             @loginId,
             0
           )
@@ -177,6 +181,7 @@ export class PurchasesService {
               Qty,
               TotalRate,
               Discount,
+              AddedAt,
               AddedBy,
               Deleted
             )
@@ -193,6 +198,7 @@ export class PurchasesService {
               @qty,
               @totalRate,
               @discount,
+              GETDATE(),
               @loginId,
               0
             )
@@ -627,15 +633,24 @@ export class PurchasesService {
       const invoiceResult = await new sql.Request(dbTransaction)
         .input('EnterpriseId', sql.Int, enterpriseId)
         .input('PurchaseId', sql.Int, purchaseId).query(`
-          SELECT *
-          FROM Invoices WITH (UPDLOCK, HOLDLOCK)
-          WHERE Id = @PurchaseId
-          AND EnterpriseId = @EnterpriseId
-          AND InvoiceCategoryId = 1
-          AND IsReturn = 0
-          AND IsOrder = 0
-          AND Deleted = 0
-          AND IsDraft = 1
+          SELECT
+  Id,
+  EnterpriseId,
+  AccountId,
+  Fare,
+  TotalDiscount,
+  GrandTotal,
+  IsDraft,
+  IsReturn,
+  IsOrder
+FROM Invoices WITH (UPDLOCK, HOLDLOCK)
+WHERE Id = @PurchaseId
+  AND EnterpriseId = @EnterpriseId
+  AND InvoiceCategoryId = 1
+  AND IsReturn = 0
+  AND IsOrder = 0
+  AND Deleted = 0
+  AND IsDraft = 1
       `);
 
       if (invoiceResult.recordset.length === 0) {
@@ -647,6 +662,9 @@ export class PurchasesService {
       const invoice = invoiceResult.recordset[0];
 
       const fare = Number(invoice.Fare);
+
+      console.log('Invoice Fare:', invoice.Fare);
+      console.log('Converted Fare:', Number(invoice.Fare));
 
       if (!Number.isFinite(fare) || fare < 0) {
         throw new BadRequestException(
@@ -698,37 +716,39 @@ export class PurchasesService {
       }
 
       // 5. Validate freight payment account
-      let freightPaymentAccountId: number | null = null;
+      //   let freightPaymentAccountId: number | null = null;
 
-      if (fare > 0) {
-        freightPaymentAccountId = Number(body.freightPaymentAccountId);
+      //   if (fare > 0) {
+      //     freightPaymentAccountId = Number(body.freightPaymentAccountId);
 
-        const freightAccountResult = await new sql.Request(dbTransaction)
-          .input('EnterpriseId', sql.Int, enterpriseId)
-          .input('AccountId', sql.Int, freightPaymentAccountId).query(`
-      SELECT Id
-      FROM Accounts
-      WHERE EnterpriseId = @EnterpriseId
-        AND Id = @AccountId
-        AND Category IN (8, 9)
-        AND Inactive = 0
-        AND Deleted = 0
-    `);
+      //     const freightAccountResult = await new sql.Request(dbTransaction)
+      //       .input('EnterpriseId', sql.Int, enterpriseId)
+      //       .input('AccountId', sql.Int, freightPaymentAccountId).query(`
+      //   SELECT Id
+      //   FROM Accounts
+      //   WHERE EnterpriseId = @EnterpriseId
+      //     AND Id = @AccountId
+      //     AND Category IN (8, 9)
+      //     AND Inactive = 0
+      //     AND Deleted = 0
+      // `);
 
-        if (freightAccountResult.recordset.length === 0) {
-          throw new BadRequestException(
-            'Freight payment account must be an active Cash or Bank account.',
-          );
-        }
-      }
+      //     if (freightAccountResult.recordset.length === 0) {
+      //       throw new BadRequestException(
+      //         'Freight payment account must be an active Cash or Bank account.',
+      //       );
+      //     }
+      //   }
 
       // 6. Validate products and calculate goods total
       let calculatedGoodsTotal = 0;
 
       for (const item of itemsResult.recordset) {
+        console.log('Purchase Item:', item);
+        console.log('ProductId:', item.productId);
         const productResult = await new sql.Request(dbTransaction)
           .input('EnterpriseId', sql.Int, enterpriseId)
-          .input('ProductId', sql.Int, item.ProductId).query(`
+          .input('ProductId', sql.Int, item.productId).query(`
       SELECT Id
       FROM Products
       WHERE EnterpriseId = @EnterpriseId
@@ -739,12 +759,12 @@ export class PurchasesService {
 
         if (productResult.recordset.length === 0) {
           throw new BadRequestException(
-            `Product ${item.ProductId} is invalid or unavailable.`,
+            `Product ${item.productId} is invalid or unavailable.`,
           );
         }
 
-        const qty = Number(item.Qty);
-        const originalRate = Number(item.RatePerUnitO);
+        const qty = Number(item.qty);
+        const originalRate = Number(item.ratePerUnitO);
         const lineDiscount = Number(item.Discount) || 0;
 
         if (
@@ -889,7 +909,7 @@ export class PurchasesService {
       addedBy,
       enterpriseId
     )
-    OUTPUT INSERTED.id
+    OUTPUT INSERTED.Id AS transactionId
     VALUES (
       @TransactionCategoryId,
       @ReferenceTableId,
@@ -900,7 +920,12 @@ export class PurchasesService {
     )
   `);
 
-      const purchaseTransactionId = purchaseTransactionResult.recordset[0].id;
+      const purchaseTransactionId =
+        purchaseTransactionResult.recordset[0].transactionId;
+
+      if (!purchaseTransactionId) {
+        throw new Error('Failed to retrieve purchase transaction ID.');
+      }
 
       // Debit Inventory
       await new sql.Request(dbTransaction)
@@ -1006,7 +1031,7 @@ export class PurchasesService {
         addedBy,
         enterpriseId
       )
-      OUTPUT INSERTED.Id
+      OUTPUT INSERTED.Id AS transactionId
       VALUES (
         @TransactionCategoryId,
         @ReferenceTableId,
@@ -1017,7 +1042,18 @@ export class PurchasesService {
       )
     `);
 
-        const paymentTransactionId = paymentTransactionResult.recordset[0].id;
+    console.log(
+  'Supplier Payment Transaction Result:',
+  paymentTransactionResult.recordset,
+);
+
+        const paymentTransactionId = paymentTransactionResult.recordset[0].transactionId;
+
+        if (!paymentTransactionId) {
+          throw new Error(
+            'Failed to retrieve supplier payment transaction ID.',
+          );
+        }
 
         // Debit Supplier
         await new sql.Request(dbTransaction)
@@ -1074,41 +1110,20 @@ export class PurchasesService {
     `);
       }
 
-      // Validate transporter account when freight exists
-      if (fare > 0) {
-        if (!invoice.FareAccountId) {
-          throw new BadRequestException(
-            'A transporter account is required when freight is charged.',
-          );
-        }
-
-        const transporterResult = await new sql.Request(dbTransaction)
-          .input('EnterpriseId', sql.Int, enterpriseId)
-          .input('TransporterId', sql.Int, invoice.FareAccountId).query(`
-      SELECT Id
-      FROM Accounts
-      WHERE EnterpriseId = @EnterpriseId
-        AND Id = @TransporterId
-        AND Category = 14
-        AND Inactive = 0
-        AND Deleted = 0
-    `);
-
-        if (transporterResult.recordset.length === 0) {
-          throw new BadRequestException(
-            'Valid active transporter account not found.',
-          );
-        }
-      }
-
       // 11. Record freight payment
       if (fare > 0) {
+        const freightPaymentAccountId = Number(body.freightPaymentAccountId);
+
         // Create freight payment record
         const freightPaymentResult = await new sql.Request(dbTransaction)
           .input('EnterpriseId', sql.Int, enterpriseId)
           .input('InvoiceId', sql.Int, purchaseId)
           .input('PaymentAccountId', sql.Int, freightPaymentAccountId)
-          .input('PartyAccountId', sql.Int, invoice.FareAccountId)
+          .input(
+            'PartyAccountId',
+            sql.Int,
+            invoice.FareAccountId ? Number(invoice.FareAccountId) : null,
+          )
           .input('Amount', sql.Decimal(18, 2), fare)
           .input('AddedBy', sql.Int, loginId)
           .input('PaymentPurpose', sql.TinyInt, 2).query(`
@@ -1151,7 +1166,7 @@ export class PurchasesService {
         addedBy,
         enterpriseId
       )
-      OUTPUT INSERTED.Id
+      OUTPUT INSERTED.Id AS transactionId
       VALUES (
         @TransactionCategoryId,
         @ReferenceTableId,
@@ -1162,7 +1177,13 @@ export class PurchasesService {
       )
     `);
 
-        const freightTransactionId = freightTransactionResult.recordset[0].id;
+        const freightTransactionId =
+          freightTransactionResult.recordset[0].transactionId;
+        if (!freightTransactionId) {
+          throw new Error(
+            'Failed to retrieve supplier payment transaction ID.',
+          );
+        }
 
         // Debit Freight Expense
         await new sql.Request(dbTransaction)
@@ -1221,18 +1242,18 @@ export class PurchasesService {
 
       // 12. Record stock movements
       for (const item of itemsResult.recordset) {
-        const qty = Number(item.Qty);
-        const originalRate = Number(item.RatePerUnitO);
+        const qty = Number(item.qty);
+        const originalRate = Number(item.ratePerUnitO);
 
         // Create stock movement
         await new sql.Request(dbTransaction)
           .input('EnterpriseId', sql.Int, enterpriseId)
-          .input('ProductId', sql.Int, item.ProductId)
+          .input('ProductId', sql.Int, item.productId)
           .input('MovementTypeId', sql.Int, 1)
           .input('Qty', sql.Decimal(18, 2), qty)
           .input('RatePerUnit', sql.Decimal(10, 2), originalRate)
           .input('ReferenceTableId', sql.Int, 5)
-          .input('ReferenceId', sql.Int, item.Id)
+          .input('ReferenceId', sql.Int, item.id)
           .input('AddedBy', sql.Int, loginId).query(`
       INSERT INTO StockMovements (
         EnterpriseId,
@@ -1259,7 +1280,7 @@ export class PurchasesService {
         // Update cached current stock
         await new sql.Request(dbTransaction)
           .input('EnterpriseId', sql.Int, enterpriseId)
-          .input('ProductId', sql.Int, item.ProductId)
+          .input('ProductId', sql.Int, item.productId)
           .input('Qty', sql.Int, qty).query(`
       UPDATE Products
       SET CurrentStock = ISNULL(CurrentStock, 0) + @Qty
@@ -1313,4 +1334,5 @@ export class PurchasesService {
       throw error;
     }
   }
+
 }

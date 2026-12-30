@@ -541,7 +541,7 @@ export class ServicesService {
         .input('enterpriseId', sql.Int, enterpriseId)
         .input('serviceId', sql.Int, serviceId)
         .input('name', sql.NVarChar(500), name)
-        .input('description', sql.NVarChar(sql.MAX), description ?? " ")
+        .input('description', sql.NVarChar(sql.MAX), description ?? ' ')
         .input('price', sql.Decimal(10, 2), price ?? 0)
         .input('durationMinutes', sql.Int, durationMinutes ?? 0)
         .input('inActive', sql.Bit, inActive)
